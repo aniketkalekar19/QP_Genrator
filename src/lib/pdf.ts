@@ -1,5 +1,6 @@
 import { jsPDF } from "jspdf";
 import type { PaperData } from "@/components/PaperPreview";
+import { formatDistributionSummary } from "@/lib/marksValidation";
 
 interface PdfOptions {
   includeAnswerKey?: boolean;
@@ -39,13 +40,17 @@ export function buildPaperPdfDocument(paper: PaperData, options: PdfOptions = {}
     ? new Date(paper.created_at).toLocaleDateString()
     : new Date().toLocaleDateString();
   const totalMarks = paper.config?.totalMarks ?? "—";
+  const distSummary = formatDistributionSummary(paper.config?.distribution);
+  const totalLabel = distSummary
+    ? `Total: ${totalMarks} marks | ${distSummary}`
+    : `Total Marks: ${totalMarks}`;
   const difficulty = paper.config?.difficulty
     ? `${paper.config.difficulty.charAt(0).toUpperCase()}${paper.config.difficulty.slice(1)}`
     : "Standard";
 
   doc.text(`Date: ${dateStr}`, margin, y);
   doc.text(`Difficulty: ${difficulty}`, pageWidth / 2, y, { align: "center" });
-  doc.text(`Total Marks: ${totalMarks}`, pageWidth - margin, y, { align: "right" });
+  doc.text(totalLabel, pageWidth - margin, y, { align: "right" });
   y += 4;
 
   doc.setDrawColor(180);

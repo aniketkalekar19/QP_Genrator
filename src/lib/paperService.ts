@@ -7,6 +7,7 @@ import {
 } from "@/lib/grok";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { dispatchWebhookEvent } from "@/lib/webhooks";
+import { validateDistribution, type MarksEntry } from "@/lib/marksValidation";
 
 export class ValidationError extends Error {
   constructor(message: string) {
@@ -29,8 +30,8 @@ export function validatePaperConfig(rawConfig: unknown): PaperConfig {
   >;
 
   const totalMarks = Number(cfg.totalMarks ?? 50);
-  if (!Number.isFinite(totalMarks) || totalMarks < 1 || totalMarks > 500) {
-    throw new ValidationError("Field 'config.totalMarks' must be a number between 1 and 500.");
+  if (!Number.isFinite(totalMarks) || totalMarks < 10 || totalMarks > 200) {
+    throw new ValidationError("Field 'config.totalMarks' must be a number between 10 and 200.");
   }
 
   const difficulty =
@@ -38,6 +39,28 @@ export function validatePaperConfig(rawConfig: unknown): PaperConfig {
       ? cfg.difficulty
       : "medium";
 
+  if (Array.isArray(cfg.distribution)) {
+    const distribution: MarksEntry[] = cfg.distribution.map((item) => {
+      const entry = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      return {
+        marks: Number(entry.marks),
+        count: Number(entry.count),
+      };
+    });
+
+    const check = validateDistribution(distribution, totalMarks);
+    if (!check.valid) {
+      throw new ValidationError(check.errors[0] || "Invalid marks distribution.");
+    }
+
+    return {
+      totalMarks,
+      difficulty,
+      distribution: distribution.filter((d) => d.count > 0),
+    };
+  }
+
+  // Legacy fallback: mcqCount / shortCount / longCount
   const mcqCount = Number(cfg.mcqCount ?? 0);
   const shortCount = Number(cfg.shortCount ?? 0);
   const longCount = Number(cfg.longCount ?? 0);
@@ -57,7 +80,7 @@ export function validatePaperConfig(rawConfig: unknown): PaperConfig {
 
   if (mcqCount + shortCount + longCount === 0) {
     throw new ValidationError(
-      "At least one question is required (mcqCount + shortCount + longCount > 0)."
+      "At least one question is required (distribution or mcqCount + shortCount + longCount > 0)."
     );
   }
 

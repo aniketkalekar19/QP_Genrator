@@ -4,6 +4,16 @@ import { useState, useRef, useCallback } from "react";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { PaperPreview, type PaperData } from "@/components/PaperPreview";
+import {
+  AVAILABLE_MARKS,
+  TOTAL_MARKS_PRESETS,
+  autoFill,
+  calcAllocated,
+  canIncrement,
+  suggestDistribution,
+  validateDistribution,
+  type MarksEntry,
+} from "@/lib/marksValidation";
 
 const MAX_RECOMMENDED_CHARS = 10_000;
 
@@ -66,10 +76,11 @@ function FileChip({
 export default function Home() {
   const [notes, setNotes] = useState("");
   const [totalMarks, setTotalMarks] = useState(50);
+  const [isCustomMarks, setIsCustomMarks] = useState(false);
   const [difficulty, setDifficulty] = useState<"easy" | "medium" | "hard">("medium");
-  const [mcqCount, setMcqCount] = useState(5);
-  const [shortCount, setShortCount] = useState(5);
-  const [longCount, setLongCount] = useState(2);
+  const [distribution, setDistribution] = useState<MarksEntry[]>(() =>
+    suggestDistribution(50)
+  );
 
   const [file, setFile] = useState<File | null>(null);
   const [extracting, setExtracting] = useState(false);
@@ -83,6 +94,42 @@ export default function Home() {
   const chars = notes.length;
   const tokens = Math.round(chars / 4);
   const overLimit = chars > MAX_RECOMMENDED_CHARS;
+
+  const allocated = calcAllocated(distribution);
+  const remaining = totalMarks - allocated;
+  const distValidation = validateDistribution(distribution, totalMarks);
+  const totalQuestions = distribution.reduce((s, d) => s + d.count, 0);
+  const activeEntries = distribution.filter((d) => d.count > 0);
+  const progressPct = totalMarks > 0 ? Math.min(100, Math.round((allocated / totalMarks) * 100)) : 0;
+
+  function getCountForMark(m: number): number {
+    return distribution.find((d) => d.marks === m)?.count ?? 0;
+  }
+
+  function updateMarkCount(m: number, delta: number) {
+    setDistribution((prev) => {
+      const current = prev.find((d) => d.marks === m)?.count ?? 0;
+      const next = Math.max(0, current + delta);
+      const filtered = prev.filter((d) => d.marks !== m);
+      return next > 0 ? [...filtered, { marks: m, count: next }].sort((a, b) => a.marks - b.marks) : filtered;
+    });
+  }
+
+  function handleTotalMarksChange(newTotal: number, custom: boolean) {
+    setIsCustomMarks(custom);
+    const clamped = Math.max(10, Math.min(200, newTotal || 10));
+    setTotalMarks(clamped);
+    setDistribution(suggestDistribution(clamped));
+  }
+
+  function handleAutoFill() {
+    const filled = autoFill(distribution, totalMarks);
+    if (filled) {
+      setDistribution(filled);
+    } else {
+      setDistribution(suggestDistribution(totalMarks));
+    }
+  }
 
   // ── File handling ──────────────────────────────────────────────────────────
 
@@ -139,7 +186,7 @@ export default function Home() {
       const res = await fetch("/api/papers/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notes, totalMarks, difficulty, mcqCount, shortCount, longCount }),
+        body: JSON.stringify({ notes, totalMarks, difficulty, distribution }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.error ?? "Failed to generate question paper.");
@@ -236,40 +283,194 @@ export default function Home() {
               </div>
 
               {/* Settings card */}
-              <div className="rounded-xl border border-neutral-200 p-5">
-                <p className="mb-4 text-xs font-medium uppercase tracking-wider text-neutral-400">Paper Settings</p>
-                <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
-                  {[
-                    { label: "Total Marks", value: totalMarks, min: 1, max: 500, onChange: (v: number) => setTotalMarks(v) },
-                    { label: "MCQ", value: mcqCount, min: 0, max: 50, onChange: (v: number) => setMcqCount(v) },
-                    { label: "Short Answer", value: shortCount, min: 0, max: 50, onChange: (v: number) => setShortCount(v) },
-                    { label: "Long Answer", value: longCount, min: 0, max: 20, onChange: (v: number) => setLongCount(v) },
-                  ].map(({ label, value, min, max, onChange }) => (
-                    <label key={label} className="space-y-1.5">
-                      <span className="block text-xs font-medium text-neutral-500">{label}</span>
-                      <input
-                        type="number"
-                        min={min}
-                        max={max}
-                        value={value}
-                        onChange={(e) => onChange(Number(e.target.value))}
-                        className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm text-neutral-900 focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-400"
-                      />
-                    </label>
-                  ))}
+              <div className="space-y-5 rounded-xl border border-neutral-200 p-5">
+                <p className="text-xs font-medium uppercase tracking-wider text-neutral-400">
+                  Paper Settings
+                </p>
+
+                {/* Total Marks & Difficulty */}
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <span className="block text-xs font-medium text-neutral-500">
+                      Total Marks
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {TOTAL_MARKS_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => handleTotalMarksChange(preset, false)}
+                          className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                            !isCustomMarks && totalMarks === preset
+                              ? "border-indigo-600 bg-indigo-50 text-indigo-700"
+                              : "border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50"
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => handleTotalMarksChange(totalMarks, true)}
+                        className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                          isCustomMarks
+                            ? "border-indigo-600 bg-indigo-50 text-indigo-700"
+                            : "border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50"
+                        }`}
+                      >
+                        Custom
+                      </button>
+                      {isCustomMarks && (
+                        <input
+                          type="number"
+                          min={10}
+                          max={200}
+                          value={totalMarks}
+                          onChange={(e) =>
+                            handleTotalMarksChange(Number(e.target.value), true)
+                          }
+                          className="w-20 rounded-lg border border-neutral-200 px-2.5 py-1.5 text-xs text-neutral-900 focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-400"
+                        />
+                      )}
+                    </div>
+                  </div>
 
                   <label className="space-y-1.5">
-                    <span className="block text-xs font-medium text-neutral-500">Difficulty</span>
+                    <span className="block text-xs font-medium text-neutral-500">
+                      Difficulty
+                    </span>
                     <select
                       value={difficulty}
-                      onChange={(e) => setDifficulty(e.target.value as typeof difficulty)}
-                      className="w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-900 focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-400"
+                      onChange={(e) =>
+                        setDifficulty(e.target.value as typeof difficulty)
+                      }
+                      className="w-full rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-sm text-neutral-900 focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-400"
                     >
                       <option value="easy">Easy</option>
                       <option value="medium">Medium</option>
                       <option value="hard">Hard</option>
                     </select>
                   </label>
+                </div>
+
+                {/* Marks Distribution */}
+                <div className="space-y-3 border-t border-neutral-100 pt-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-neutral-500">
+                      Marks distribution
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleAutoFill}
+                        className="text-xs font-medium text-indigo-600 hover:text-indigo-700"
+                      >
+                        Auto-fill
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDistribution([])}
+                        className="text-xs text-neutral-400 hover:text-neutral-600"
+                      >
+                        Reset
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="divide-y divide-neutral-100 rounded-lg border border-neutral-100">
+                    {AVAILABLE_MARKS.map((m) => {
+                      const count = getCountForMark(m);
+                      const canAdd = canIncrement(distribution, m, totalMarks);
+                      return (
+                        <div
+                          key={m}
+                          className="flex items-center justify-between px-3 py-2 text-xs"
+                        >
+                          <span className="font-medium text-neutral-700">
+                            {m}-mark {m === 1 ? "question" : "questions"}
+                          </span>
+                          <div className="flex items-center gap-3">
+                            <span className="w-20 text-right font-mono text-neutral-400">
+                              {count > 0 ? `${count} × ${m} = ${count * m}` : "—"}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={count === 0}
+                                onClick={() => updateMarkCount(m, -1)}
+                                className="flex h-6 w-6 items-center justify-center rounded border border-neutral-200 text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                −
+                              </button>
+                              <span className="w-6 text-center font-mono font-medium text-neutral-900">
+                                {count}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={!canAdd}
+                                onClick={() => updateMarkCount(m, 1)}
+                                className="flex h-6 w-6 items-center justify-center rounded border border-neutral-200 text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Progress bar */}
+                  <div className="space-y-1.5">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-100">
+                      <div
+                        className={`h-full transition-all ${
+                          remaining === 0
+                            ? "bg-emerald-500"
+                            : remaining < 0
+                              ? "bg-red-500"
+                              : "bg-neutral-400"
+                        }`}
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span
+                        className={
+                          remaining === 0
+                            ? "font-medium text-emerald-600"
+                            : remaining < 0
+                              ? "font-medium text-red-600"
+                              : "text-neutral-500"
+                        }
+                      >
+                        Allocated {allocated} / {totalMarks} marks ·{" "}
+                        {remaining >= 0
+                          ? `${remaining} remaining`
+                          : `${Math.abs(remaining)} over`}
+                      </span>
+                      {remaining > 0 && (
+                        <span className="text-amber-600">
+                          Add {remaining} more {remaining === 1 ? "mark" : "marks"} to continue
+                        </span>
+                      )}
+                      {remaining < 0 && (
+                        <span className="text-red-600">
+                          Remove {Math.abs(remaining)} {Math.abs(remaining) === 1 ? "mark" : "marks"}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {activeEntries.length > 0 && (
+                    <p className="text-xs text-neutral-500">
+                      Paper will have {totalQuestions}{" "}
+                      {totalQuestions === 1 ? "question" : "questions"}:{" "}
+                      {activeEntries
+                        .map((d) => `${d.count} × ${d.marks} ${d.marks === 1 ? "mark" : "marks"}`)
+                        .join(", ")}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -292,7 +493,7 @@ export default function Home() {
               {/* Generate button */}
               <button
                 type="submit"
-                disabled={generating || extracting || !notes.trim()}
+                disabled={generating || extracting || !notes.trim() || !distValidation.valid}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-3.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-55"
               >
                 {generating ? (

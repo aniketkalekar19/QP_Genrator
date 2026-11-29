@@ -1,4 +1,5 @@
 import "server-only";
+import type { MarksEntry } from "@/lib/marksValidation";
 
 // ── Config ──────────────────────────────────────────────────────────────────
 
@@ -31,9 +32,10 @@ export interface TopicItem {
 export interface PaperConfig {
   totalMarks: number;
   difficulty: "easy" | "medium" | "hard" | string;
-  mcqCount: number;
-  shortCount: number;
-  longCount: number;
+  distribution?: MarksEntry[];
+  mcqCount?: number;
+  shortCount?: number;
+  longCount?: number;
 }
 
 export interface PaperQuestion {
@@ -278,6 +280,41 @@ function parseSections(raw: unknown): PaperSection[] {
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
+function verifyPaperDistribution(
+  sections: PaperSection[],
+  distribution: MarksEntry[],
+  totalMarks: number
+): { ok: boolean; reason?: string } {
+  const expected = new Map<number, number>();
+  for (const d of distribution) {
+    if (d.count > 0) expected.set(d.marks, d.count);
+  }
+
+  const actual = new Map<number, number>();
+  let sum = 0;
+  for (const sec of sections) {
+    for (const q of sec.questions) {
+      actual.set(q.marks, (actual.get(q.marks) ?? 0) + 1);
+      sum += q.marks;
+    }
+  }
+
+  if (sum !== totalMarks) {
+    return { ok: false, reason: `Total marks was ${sum} instead of ${totalMarks}.` };
+  }
+
+  for (const [marks, count] of expected.entries()) {
+    if ((actual.get(marks) ?? 0) !== count) {
+      return {
+        ok: false,
+        reason: `Expected ${count} questions of ${marks} marks, got ${actual.get(marks) ?? 0}.`,
+      };
+    }
+  }
+
+  return { ok: true };
+}
+
 /**
  * Single-call: condenses notes if needed, then asks the model for
  * BOTH topics and the full question paper in one JSON response.
@@ -288,6 +325,21 @@ export async function analyzeAndGenerate(
 ): Promise<AnalyzeAndGenerateResult> {
   const { text: notes, condensed } = condenseNotes(rawNotes);
 
+  const activeDist = (config.distribution ?? []).filter((d) => d.count > 0);
+  const useDistribution = activeDist.length > 0;
+
+  const distInstruction = useDistribution
+    ? `Generate ${activeDist
+        .map((d) => `EXACTLY ${d.count} questions worth ${d.marks} ${d.marks === 1 ? "mark" : "marks"} each`)
+        .join(" and ")}. Total must be ${config.totalMarks} marks. Each question object must include a 'marks' field.`
+    : `Generate ${config.mcqCount ?? 0} MCQ, ${config.shortCount ?? 0} short answer, and ${config.longCount ?? 0} long answer questions totaling ${config.totalMarks} marks.`;
+
+  const sectionInstruction = useDistribution
+    ? `Group the paper into sections by marks (${activeDist
+        .map((d, i) => `Section ${String.fromCharCode(65 + i)}: ${d.marks}-mark questions`)
+        .join(", ")}). Decide question type by marks: 1-2 marks = "mcq" or "short", 3-4 marks = "short", 5+ marks = "long".`
+    : "Group questions into logical sections.";
+
   const systemPrompt = [
     "You are an expert academic curriculum analyst and exam paper setter.",
     "In ONE response, return both a list of important topics found in the notes,",
@@ -296,10 +348,12 @@ export async function analyzeAndGenerate(
     '{"topics":[{"topic":"string","importance":number}],"sections":[{"title":"string","questions":[{"text":"string","marks":number,"type":"mcq"|"short"|"long","options":["string"],"answer":"string"}]}]}',
     "Rules:",
     "• importance is an integer 1-10.",
-    "• Include 'options' (exactly 4 choices) ONLY for 'mcq' type questions.",
-    "• Omit 'options' for 'short' and 'long' questions.",
-    "• The sum of marks across ALL questions must equal totalMarks.",
-    "• Keep answers concise. For MCQ, 'answer' is the correct option text.",
+    "• Include 'options' (exactly 4 choices) ONLY for 'mcq' type questions. Omit 'options' for 'short' and 'long' questions.",
+    `• ${distInstruction}`,
+    `• ${sectionInstruction}`,
+    config.totalMarks > 50
+      ? "• Keep answers very brief (1-2 lines) for the answer key to stay compact."
+      : "• Keep answers concise. For MCQ, 'answer' is the correct option text.",
     "• Be concise. Do not add commentary outside the JSON.",
   ].join(" ");
 
@@ -307,21 +361,42 @@ export async function analyzeAndGenerate(
     "Paper Configuration:",
     `- Total Marks: ${config.totalMarks}`,
     `- Difficulty: ${config.difficulty}`,
-    `- MCQ Questions: ${config.mcqCount}`,
-    `- Short Answer Questions: ${config.shortCount}`,
-    `- Long Answer Questions: ${config.longCount}`,
+    useDistribution
+      ? `- Distribution: ${activeDist.map((d) => `${d.count} x ${d.marks} marks`).join(", ")}`
+      : `- MCQ: ${config.mcqCount ?? 0}, Short: ${config.shortCount ?? 0}, Long: ${config.longCount ?? 0}`,
     "",
     "Study Notes:",
     notes,
   ].join("\n");
 
-  const result = await callLlmJson<{ topics?: unknown; sections?: unknown }>(
+  let result = await callLlmJson<{ topics?: unknown; sections?: unknown }>(
     systemPrompt,
     userPrompt
   );
 
-  const topics = parseTopics(result?.topics);
-  const sections = parseSections(result?.sections);
+  let topics = parseTopics(result?.topics);
+  let sections = parseSections(result?.sections);
+
+  if (useDistribution) {
+    const check = verifyPaperDistribution(sections, activeDist, config.totalMarks);
+    if (!check.ok) {
+      // Retry once with correction message
+      const retryPrompt = `${userPrompt}\n\nCORRECTION REQUIRED: Your previous output failed verification (${check.reason}). ${distInstruction}`;
+      result = await callLlmJson<{ topics?: unknown; sections?: unknown }>(
+        systemPrompt,
+        retryPrompt
+      );
+      topics = parseTopics(result?.topics);
+      sections = parseSections(result?.sections);
+
+      const secondCheck = verifyPaperDistribution(sections, activeDist, config.totalMarks);
+      if (!secondCheck.ok) {
+        throw new Error(
+          `Could not match the exact marks distribution (${secondCheck.reason}). Please try generating again.`
+        );
+      }
+    }
+  }
 
   if (sections.length === 0) {
     throw new Error("The model returned no question sections. Please try again.");

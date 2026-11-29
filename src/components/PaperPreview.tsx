@@ -2,6 +2,7 @@
 
 import { useState, useRef } from "react";
 import { downloadPaperPdf } from "@/lib/pdf";
+import { formatDistributionSummary, type MarksEntry } from "@/lib/marksValidation";
 
 export interface TopicChip {
   topic: string;
@@ -29,6 +30,7 @@ export interface PaperData {
   config?: {
     totalMarks?: number;
     difficulty?: string;
+    distribution?: MarksEntry[];
   };
   created_at?: string;
 }
@@ -65,6 +67,7 @@ export function PaperPreview({
 
   const totalMarks = paper.config?.totalMarks;
   const difficulty = paper.config?.difficulty;
+  const distSummary = formatDistributionSummary(paper.config?.distribution);
   const dateStr = paper.created_at
     ? new Date(paper.created_at).toLocaleDateString(undefined, {
         year: "numeric", month: "short", day: "numeric",
@@ -104,7 +107,12 @@ export function PaperPreview({
             {paper.title}
           </h2>
           <div className="mt-1.5 flex flex-wrap justify-center gap-3 text-xs text-neutral-500">
-            {totalMarks && <span>Total Marks: <strong className="text-neutral-700">{totalMarks}</strong></span>}
+            {totalMarks && (
+              <span>
+                Total: <strong className="text-neutral-700">{totalMarks} marks</strong>
+                {distSummary ? ` | ${distSummary}` : ""}
+              </span>
+            )}
             {difficulty && <span>Difficulty: <strong className="text-neutral-700 capitalize">{difficulty}</strong></span>}
             {dateStr && <span>{dateStr}</span>}
           </div>

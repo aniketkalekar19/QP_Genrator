@@ -31,9 +31,10 @@ const ENDPOINTS = [
     "config": {
       "totalMarks": 30,
       "difficulty": "medium",
-      "mcqCount": 5,
-      "shortCount": 3,
-      "longCount": 1
+      "distribution": [
+        { "marks": 3, "count": 5 },
+        { "marks": 5, "count": 3 }
+      ]
     }
   }'`,
     response: `{

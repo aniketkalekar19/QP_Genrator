@@ -21,6 +21,7 @@ export async function POST(request: Request) {
       title?: unknown;
       totalMarks?: unknown;
       difficulty?: unknown;
+      distribution?: unknown;
       mcqCount?: unknown;
       shortCount?: unknown;
       longCount?: unknown;
@@ -30,6 +31,7 @@ export async function POST(request: Request) {
     const config = validatePaperConfig({
       totalMarks: payload.totalMarks,
       difficulty: payload.difficulty,
+      distribution: payload.distribution,
       mcqCount: payload.mcqCount,
       shortCount: payload.shortCount,
       longCount: payload.longCount,

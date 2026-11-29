@@ -30,13 +30,25 @@ const openApiSpec = {
       },
       PaperConfig: {
         type: "object",
-        required: ["totalMarks", "difficulty", "mcqCount", "shortCount", "longCount"],
+        required: ["totalMarks", "difficulty"],
         properties: {
-          totalMarks: { type: "integer", example: 50 },
+          totalMarks: { type: "integer", example: 30 },
           difficulty: { type: "string", enum: ["easy", "medium", "hard"], example: "medium" },
-          mcqCount: { type: "integer", example: 5 },
-          shortCount: { type: "integer", example: 5 },
-          longCount: { type: "integer", example: 2 },
+          distribution: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["marks", "count"],
+              properties: {
+                marks: { type: "integer", example: 3 },
+                count: { type: "integer", example: 5 },
+              },
+            },
+            example: [
+              { marks: 3, count: 5 },
+              { marks: 5, count: 3 },
+            ],
+          },
         },
       },
     },
