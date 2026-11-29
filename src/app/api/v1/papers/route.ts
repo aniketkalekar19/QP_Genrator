@@ -1,0 +1,54 @@
+import { authenticateApiKey } from "@/lib/apiKeyAuth";
+import { apiError, apiSuccess } from "@/lib/apiResponse";
+import {
+  createAndSavePaperService,
+  listPapersService,
+  validateNotes,
+  validatePaperConfig,
+  ValidationError,
+} from "@/lib/paperService";
+
+export async function GET(request: Request) {
+  const auth = await authenticateApiKey(request);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const papers = await listPapersService();
+    return apiSuccess({ papers }, 200);
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Failed to list papers.";
+    return apiError(message, 500);
+  }
+}
+
+export async function POST(request: Request) {
+  const auth = await authenticateApiKey(request);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return apiError("Invalid JSON request body.", 400);
+    }
+
+    const payload = body as {
+      notes?: unknown;
+      config?: unknown;
+      title?: unknown;
+    };
+    const notes = validateNotes(payload.notes);
+    const config = validatePaperConfig(payload.config);
+    const title = typeof payload.title === "string" ? payload.title : undefined;
+
+    const paper = await createAndSavePaperService(notes, config, title);
+    return apiSuccess({ paper }, 201);
+  } catch (err) {
+    if (err instanceof ValidationError) {
+      return apiError(err.message, 400);
+    }
+    const message =
+      err instanceof Error ? err.message : "Failed to generate paper.";
+    return apiError(message, 500);
+  }
+}
