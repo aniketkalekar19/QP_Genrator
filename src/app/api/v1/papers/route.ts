@@ -41,8 +41,8 @@ export async function POST(request: Request) {
     const config = validatePaperConfig(payload.config);
     const title = typeof payload.title === "string" ? payload.title : undefined;
 
-    const paper = await createAndSavePaperService(notes, config, title);
-    return apiSuccess({ paper }, 201);
+    const { paper, condensedNotice } = await createAndSavePaperService(notes, config, title);
+    return apiSuccess({ paper, condensedNotice }, 201);
   } catch (err) {
     if (err instanceof ValidationError) {
       return apiError(err.message, 400);

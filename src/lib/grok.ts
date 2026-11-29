@@ -1,7 +1,27 @@
 import "server-only";
 
-const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
-const MAX_NOTES_CHARS = 24_000;
+// ── Config ──────────────────────────────────────────────────────────────────
+
+function getLlmConfig(): { apiKey: string; model: string; apiUrl: string; providerName: string } {
+  const apiKey = process.env.LLM_API_KEY?.trim() || process.env.GROQ_API_KEY?.trim();
+  const model = process.env.LLM_MODEL?.trim() || process.env.GROQ_MODEL?.trim();
+  const baseUrl =
+    process.env.LLM_BASE_URL?.trim().replace(/\/+$/, "") || "https://api.groq.com/openai/v1";
+  const apiUrl = `${baseUrl}/chat/completions`;
+  const providerName = "AI provider";
+
+  if (!apiKey) throw new Error("Missing LLM_API_KEY environment variable.");
+  if (!model) throw new Error("Missing LLM_MODEL environment variable.");
+
+  return { apiKey, model, apiUrl, providerName };
+}
+
+// ── Token / character limits ─────────────────────────────────────────────────
+
+const MAX_NOTES_CHARS = 10_000; // ~2,500 tokens — leaves ~5,500 tokens for prompt+output
+const MAX_RESPONSE_TOKENS = 2_500;
+
+// ── Types ────────────────────────────────────────────────────────────────────
 
 export interface TopicItem {
   topic: string;
@@ -33,44 +53,86 @@ export interface GeneratedPaper {
   sections: PaperSection[];
 }
 
-function getGrokConfig(): { apiKey: string; model: string } {
-  const apiKey = process.env.GROQ_API_KEY?.trim();
-  const model = process.env.GROQ_MODEL?.trim();
-
-  if (!apiKey) {
-    throw new Error("Missing GROQ_API_KEY environment variable.");
-  }
-  if (!model) {
-    throw new Error("Missing GROQ_MODEL environment variable.");
-  }
-
-  return { apiKey, model };
+export interface AnalyzeAndGenerateResult {
+  topics: TopicItem[];
+  paper: GeneratedPaper;
+  /** Set to a user-facing notice if notes were condensed. */
+  condensedNotice: string | null;
 }
 
-function truncateNotes(notes: string): string {
+// ── Notes condensing ──────────────────────────────────────────────────────────
+
+/**
+ * Returns `{ text, condensed }` where condensed=true means the notes were shortened.
+ * Strategy: prefer lines that look like headings, definitions, bullets, or formulas;
+ * fall back to any non-blank line if the structured content is still too short.
+ */
+function condenseNotes(notes: string): { text: string; condensed: boolean } {
   const trimmed = notes.trim();
-  if (!trimmed) {
-    throw new Error("Notes cannot be empty.");
-  }
-  if (trimmed.length <= MAX_NOTES_CHARS) {
-    return trimmed;
+  if (!trimmed) throw new Error("Notes cannot be empty.");
+  if (trimmed.length <= MAX_NOTES_CHARS) return { text: trimmed, condensed: false };
+
+  const lines = trimmed.split(/\r?\n/);
+
+  // Score each line for information density
+  const scored = lines.map((line) => {
+    const l = line.trim();
+    if (!l) return { line, score: 0 };
+
+    let score = 1;
+    // Headings (markdown # or ALL CAPS short lines)
+    if (/^#{1,4}\s/.test(l) || (/^[A-Z][A-Z\s:]{5,40}$/.test(l))) score += 10;
+    // Bullet points / numbered lists
+    if (/^[-*•→]\s/.test(l) || /^\d+[.)]\s/.test(l)) score += 6;
+    // Definition-like ("X: ...", "X = ...")
+    if (/^[^:=]{2,30}[:=]\s/.test(l)) score += 8;
+    // Formulas (contains =, ∫, Σ, Greek letters, or camelCase with digits)
+    if (/[∫Σπλφθ=]/.test(l) || /[A-Z][a-z]+\d/.test(l)) score += 7;
+    // Long prose lines get a small boost over very short fragments
+    if (l.length > 60) score += 2;
+    return { line: l, score };
+  });
+
+  // Sort by score descending, greedily pick lines until we hit the char limit
+  const sorted = [...scored].sort((a, b) => b.score - a.score);
+  const kept = new Set<string>();
+  let total = 0;
+  for (const { line, score } of sorted) {
+    if (score === 0) continue;
+    if (total + line.length + 1 > MAX_NOTES_CHARS) continue;
+    kept.add(line);
+    total += line.length + 1;
   }
 
-  const slice = trimmed.slice(0, MAX_NOTES_CHARS);
-  const lastNewline = slice.lastIndexOf("\n");
-  const cutPoint = lastNewline > MAX_NOTES_CHARS * 0.8 ? lastNewline : MAX_NOTES_CHARS;
-  return `${slice.slice(0, cutPoint).trimEnd()}\n\n[...notes truncated due to length]`;
+  // Re-emit in original order
+  const condensed = lines
+    .map((l) => l.trim())
+    .filter((l) => l && kept.has(l))
+    .join("\n")
+    .slice(0, MAX_NOTES_CHARS);
+
+  return { text: condensed, condensed: true };
 }
 
-async function callGrokJson<T>(
+// ── LLM call with retry ───────────────────────────────────────────────────────
+
+async function callLlmJson<T>(
   systemPrompt: string,
-  userPrompt: string
+  userPrompt: string,
+  attempt = 1
 ): Promise<T> {
-  const { apiKey, model } = getGrokConfig();
+  const { apiKey, model, apiUrl, providerName } = getLlmConfig();
+
+  const estimatedInputTokens = Math.ceil((systemPrompt.length + userPrompt.length) / 4);
+  console.log(
+    `[PaperGen] ${providerName} call — model: ${model}, ` +
+    `estimated input tokens: ~${estimatedInputTokens}, ` +
+    `max_tokens: ${MAX_RESPONSE_TOKENS}`
+  );
 
   let response: Response;
   try {
-    response = await fetch(GROQ_API_URL, {
+    response = await fetch(apiUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -79,6 +141,7 @@ async function callGrokJson<T>(
       body: JSON.stringify({
         model,
         temperature: 0.3,
+        max_tokens: MAX_RESPONSE_TOKENS,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: systemPrompt },
@@ -88,71 +151,82 @@ async function callGrokJson<T>(
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Network error";
-    throw new Error(`Failed to reach xAI API: ${message}`);
+    throw new Error(`Failed to reach ${providerName}: ${message}`);
   }
 
+  // 429 Rate limit — auto-retry once after delay
   if (response.status === 429) {
-    const retryAfter = response.headers.get("retry-after");
-    const waitHint = retryAfter ? ` Retry after ${retryAfter}s.` : "";
-    throw new Error(`xAI API rate limit exceeded.${waitHint} Please try again shortly.`);
+    const retryAfterRaw = response.headers.get("retry-after");
+    const retryAfterSec = retryAfterRaw ? parseInt(retryAfterRaw, 10) : 10;
+    if (attempt === 1 && retryAfterSec <= 30) {
+      console.log(`[PaperGen] ${providerName} 429 — retrying in ${retryAfterSec}s`);
+      await new Promise((r) => setTimeout(r, retryAfterSec * 1000));
+      return callLlmJson<T>(systemPrompt, userPrompt, 2);
+    }
+    throw new Error(
+      `Too many requests to ${providerName}. ` +
+      `Please wait a minute and try again, or shorten your notes.`
+    );
+  }
+
+  // 413 Request entity too large
+  if (response.status === 413) {
+    throw new Error(
+      `Your notes are too long even after condensing. ` +
+      `Please shorten them or paste only the key sections.`
+    );
   }
 
   if (!response.ok) {
     let detail = response.statusText;
     try {
       const errBody = await response.json();
+      // Groq wraps the error in .error.message
       detail = errBody?.error?.message || errBody?.message || detail;
     } catch {
-      // Ignore non-JSON error body
+      // ignore non-JSON
     }
-    throw new Error(`xAI API error (${response.status}): ${detail}`);
+
+    // Surface 400/422 token-limit errors from the provider as friendly messages
+    if (
+      response.status === 400 &&
+      /token/i.test(detail)
+    ) {
+      throw new Error(
+        `Too many tokens for the ${providerName} model. ` +
+        `Please shorten your notes and try again.`
+      );
+    }
+
+    throw new Error(`${providerName} error (${response.status}): ${detail}`);
   }
 
   let data: unknown;
   try {
     data = await response.json();
   } catch {
-    throw new Error("Received invalid JSON response from xAI API.");
+    throw new Error(`Received invalid JSON from ${providerName}.`);
   }
 
   const content = (data as { choices?: Array<{ message?: { content?: string } }> })
     ?.choices?.[0]?.message?.content;
 
   if (!content || typeof content !== "string") {
-    throw new Error("xAI API returned an empty completion.");
+    throw new Error(`${providerName} returned an empty completion.`);
   }
 
   try {
     return JSON.parse(content) as T;
   } catch {
-    throw new Error("xAI API returned malformed JSON in completion content.");
+    throw new Error(`${providerName} returned malformed JSON in the completion.`);
   }
 }
 
-/**
- * Analyzes study notes and returns a list of important topics scored 1-10.
- */
-export async function analyzeNotes(notes: string): Promise<TopicItem[]> {
-  const safeNotes = truncateNotes(notes);
+// ── Validation helpers ────────────────────────────────────────────────────────
 
-  const systemPrompt = [
-    "You are an expert academic curriculum analyst.",
-    "Extract the most important topics from the provided study notes.",
-    "Return ONLY valid JSON matching this exact shape:",
-    '{"topics": [{"topic": "string", "importance": number}]}',
-    "Importance must be an integer from 1 (least important) to 10 (most important).",
-  ].join(" ");
-
-  const result = await callGrokJson<{ topics?: unknown }>(
-    systemPrompt,
-    `Analyze these notes and list the key topics:\n\n${safeNotes}`
-  );
-
-  if (!Array.isArray(result?.topics)) {
-    throw new Error("Unexpected response format: missing topics array.");
-  }
-
-  return result.topics
+function parseTopics(raw: unknown): TopicItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
     .filter(
       (item): item is { topic: string; importance: number } =>
         Boolean(item) &&
@@ -166,49 +240,9 @@ export async function analyzeNotes(notes: string): Promise<TopicItem[]> {
     .filter((item) => item.topic.length > 0);
 }
 
-/**
- * Generates a structured student question paper from notes, topics, and config.
- */
-export async function generateQuestionPaper(
-  notes: string,
-  topics: TopicItem[] | string[],
-  config: PaperConfig
-): Promise<GeneratedPaper> {
-  const safeNotes = truncateNotes(notes);
-
-  const topicList = topics
-    .map((t) => (typeof t === "string" ? t : `${t.topic} (importance: ${t.importance}/10)`))
-    .join(", ");
-
-  const systemPrompt = [
-    "You are an expert exam paper setter.",
-    "Generate a balanced, accurate student question paper strictly based on the provided notes and topics.",
-    "Return ONLY valid JSON matching this exact shape:",
-    '{"sections": [{"title": "string", "questions": [{"text": "string", "marks": number, "type": "mcq" | "short" | "long", "options": ["string"], "answer": "string"}]}]}',
-    "Include 'options' (4 choices) ONLY for 'mcq' questions. Omit 'options' for 'short' and 'long' questions.",
-    "Ensure the sum of marks across all questions equals the requested totalMarks.",
-  ].join(" ");
-
-  const userPrompt = [
-    `Configuration:`,
-    `- Total Marks: ${config.totalMarks}`,
-    `- Difficulty: ${config.difficulty}`,
-    `- MCQ Count: ${config.mcqCount}`,
-    `- Short Answer Count: ${config.shortCount}`,
-    `- Long Answer Count: ${config.longCount}`,
-    topicList ? `- Focus Topics: ${topicList}` : "",
-    `\nStudy Notes:\n${safeNotes}`,
-  ]
-    .filter(Boolean)
-    .join("\n");
-
-  const result = await callGrokJson<{ sections?: unknown }>(systemPrompt, userPrompt);
-
-  if (!Array.isArray(result?.sections)) {
-    throw new Error("Unexpected response format: missing sections array.");
-  }
-
-  const sections: PaperSection[] = result.sections
+function parseSections(raw: unknown): PaperSection[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
     .filter(
       (sec): sec is { title: string; questions: unknown[] } =>
         Boolean(sec) &&
@@ -217,7 +251,7 @@ export async function generateQuestionPaper(
     )
     .map((sec) => ({
       title: sec.title.trim(),
-      questions: sec.questions
+      questions: (sec.questions as unknown[])
         .filter(
           (q): q is PaperQuestion =>
             Boolean(q) &&
@@ -228,9 +262,7 @@ export async function generateQuestionPaper(
         )
         .map((q) => {
           const normalizedType =
-            q.type === "mcq" || q.type === "short" || q.type === "long"
-              ? q.type
-              : "short";
+            q.type === "mcq" || q.type === "short" || q.type === "long" ? q.type : "short";
           return {
             text: q.text.trim(),
             marks: q.marks,
@@ -242,10 +274,90 @@ export async function generateQuestionPaper(
           };
         }),
     }));
+}
+
+// ── Public API ────────────────────────────────────────────────────────────────
+
+/**
+ * Single-call: condenses notes if needed, then asks the model for
+ * BOTH topics and the full question paper in one JSON response.
+ */
+export async function analyzeAndGenerate(
+  rawNotes: string,
+  config: PaperConfig
+): Promise<AnalyzeAndGenerateResult> {
+  const { text: notes, condensed } = condenseNotes(rawNotes);
+
+  const systemPrompt = [
+    "You are an expert academic curriculum analyst and exam paper setter.",
+    "In ONE response, return both a list of important topics found in the notes,",
+    "and a complete structured student question paper.",
+    "Return ONLY valid JSON matching this exact shape:",
+    '{"topics":[{"topic":"string","importance":number}],"sections":[{"title":"string","questions":[{"text":"string","marks":number,"type":"mcq"|"short"|"long","options":["string"],"answer":"string"}]}]}',
+    "Rules:",
+    "• importance is an integer 1-10.",
+    "• Include 'options' (exactly 4 choices) ONLY for 'mcq' type questions.",
+    "• Omit 'options' for 'short' and 'long' questions.",
+    "• The sum of marks across ALL questions must equal totalMarks.",
+    "• Keep answers concise. For MCQ, 'answer' is the correct option text.",
+    "• Be concise. Do not add commentary outside the JSON.",
+  ].join(" ");
+
+  const userPrompt = [
+    "Paper Configuration:",
+    `- Total Marks: ${config.totalMarks}`,
+    `- Difficulty: ${config.difficulty}`,
+    `- MCQ Questions: ${config.mcqCount}`,
+    `- Short Answer Questions: ${config.shortCount}`,
+    `- Long Answer Questions: ${config.longCount}`,
+    "",
+    "Study Notes:",
+    notes,
+  ].join("\n");
+
+  const result = await callLlmJson<{ topics?: unknown; sections?: unknown }>(
+    systemPrompt,
+    userPrompt
+  );
+
+  const topics = parseTopics(result?.topics);
+  const sections = parseSections(result?.sections);
 
   if (sections.length === 0) {
-    throw new Error("xAI API returned no valid question sections.");
+    throw new Error("The model returned no question sections. Please try again.");
   }
 
-  return { sections };
+  return {
+    topics,
+    paper: { sections },
+    condensedNotice: condensed
+      ? "Your notes were long, so we used the most important parts."
+      : null,
+  };
 }
+
+/**
+ * Stand-alone topic analysis (for /api/v1/analyze endpoint).
+ * Re-uses the same notes condensing and single call.
+ */
+export async function analyzeNotes(rawNotes: string): Promise<TopicItem[]> {
+  const { text: notes } = condenseNotes(rawNotes);
+
+  const systemPrompt = [
+    "You are an expert academic curriculum analyst.",
+    "Extract the most important topics from the provided study notes.",
+    "Return ONLY valid JSON matching this exact shape:",
+    '{"topics":[{"topic":"string","importance":number}]}',
+    "importance is an integer 1-10.",
+  ].join(" ");
+
+  const result = await callLlmJson<{ topics?: unknown }>(
+    systemPrompt,
+    `Analyze these notes and list key topics:\n\n${notes}`
+  );
+
+  return parseTopics(result?.topics);
+}
+
+// Keep backward-compatible export so v1/analyze route compiles unchanged
+export type { PaperConfig as PaperConfigType };

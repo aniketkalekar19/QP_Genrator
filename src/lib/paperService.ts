@@ -1,7 +1,7 @@
 import "server-only";
 import {
   analyzeNotes,
-  generateQuestionPaper,
+  analyzeAndGenerate,
   type PaperConfig,
   type TopicItem,
 } from "@/lib/grok";
@@ -78,9 +78,9 @@ export async function createAndSavePaperService(
   notes: string,
   config: PaperConfig,
   customTitle?: string
-) {
-  const topics = await analyzeNotes(notes);
-  const paper = await generateQuestionPaper(notes, topics, config);
+): Promise<{ paper: ReturnType<typeof Object.assign>; condensedNotice: string | null }> {
+  // Single LLM call: returns topics + paper together to minimise token usage
+  const { topics, paper, condensedNotice } = await analyzeAndGenerate(notes, config);
 
   const firstTopic = topics[0]?.topic;
   const title =
@@ -114,7 +114,7 @@ export async function createAndSavePaperService(
     created_at: data.created_at,
   });
 
-  return data;
+  return { paper: data, condensedNotice };
 }
 
 export async function listPapersService() {

@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # PaperGen
 
 A minimal, clean **Student Question Paper Generator** built with Next.js (App Router, TypeScript), Tailwind CSS, Supabase, Groq, and jsPDF.
@@ -65,3 +66,7 @@ Deploy to **Vercel** or any Node.js host:
 1. Push your repository to GitHub (`.env.local` is gitignored).
 2. Add all 5 environment variables from `.env.example` in your hosting provider's dashboard.
 3. Run `npm run build` and `npm start`.
+=======
+# QP_Genrator
+THis is a  repo where you guess can generate question papers by submitting your notes . 
+>>>>>>> ffeb9862e5c127a5ba87551cff45e362faaa97dc

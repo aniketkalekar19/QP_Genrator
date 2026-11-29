@@ -9,14 +9,13 @@ const inter = Inter({
 
 export const metadata: Metadata = {
   title: "PaperGen — Student Question Paper Generator",
-  description:
-    "Create clean, structured student question papers in minutes.",
+  description: "Create clean, structured student question papers in minutes.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${inter.variable} h-full antialiased`}>
-      <body className="min-h-full bg-white font-sans text-neutral-900 flex flex-col">
+      <body className="flex min-h-full flex-col bg-white font-sans text-neutral-900">
         {children}
       </body>
     </html>
