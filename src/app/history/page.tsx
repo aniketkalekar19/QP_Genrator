@@ -22,20 +22,27 @@ export default function HistoryPage() {
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
 
-  async function load() {
-    try {
-      const res = await fetch("/api/papers");
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error ?? "Failed to load history.");
-      setPapers(data.papers ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load history.");
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    let ignore = false;
+    async function load() {
+      try {
+        const res = await fetch("/api/papers");
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error ?? "Failed to load history.");
+        if (!ignore) setPapers(data.papers ?? []);
+      } catch (err) {
+        if (!ignore) {
+          setError(err instanceof Error ? err.message : "Failed to load history.");
+        }
+      } finally {
+        if (!ignore) setLoading(false);
+      }
     }
-  }
-
-  useEffect(() => { load(); }, []);
+    load();
+    return () => {
+      ignore = true;
+    };
+  }, []);
 
   async function handleDelete(id: string) {
     if (!confirm("Delete this paper? This cannot be undone.")) return;

@@ -33,22 +33,29 @@ export default function WebhooksPage() {
   const [newSecret, setNewSecret] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function loadData() {
-    try {
-      const res = await fetch("/api/webhooks");
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || "Failed to load webhooks.");
-      setWebhooks(data.webhooks ?? []);
-      setLogs(data.logs ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load webhooks.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
   useEffect(() => {
+    let ignore = false;
+    async function loadData() {
+      try {
+        const res = await fetch("/api/webhooks");
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error || "Failed to load webhooks.");
+        if (!ignore) {
+          setWebhooks(data.webhooks ?? []);
+          setLogs(data.logs ?? []);
+        }
+      } catch (err) {
+        if (!ignore) {
+          setError(err instanceof Error ? err.message : "Failed to load webhooks.");
+        }
+      } finally {
+        if (!ignore) setLoading(false);
+      }
+    }
     loadData();
+    return () => {
+      ignore = true;
+    };
   }, []);
 
   function toggleEvent(ev: string) {

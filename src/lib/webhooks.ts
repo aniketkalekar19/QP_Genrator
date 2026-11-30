@@ -1,6 +1,7 @@
 import "server-only";
 import crypto from "crypto";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { assertSafeWebhookUrl } from "@/lib/urlSafety";
 
 export type WebhookEvent = "paper.generated" | "paper.deleted";
 
@@ -30,7 +31,10 @@ async function deliverWithRetry(
   let lastStatus = 0;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5_000);
     try {
+      await assertSafeWebhookUrl(url);
       const res = await fetch(url, {
         method: "POST",
         headers: {
@@ -38,6 +42,8 @@ async function deliverWithRetry(
           "x-papergen-signature": signature,
         },
         body,
+        redirect: "manual",
+        signal: controller.signal,
       });
       lastStatus = res.status;
       if (res.ok) {
@@ -45,6 +51,8 @@ async function deliverWithRetry(
       }
     } catch {
       lastStatus = 0;
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 

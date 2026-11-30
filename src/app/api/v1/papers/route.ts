@@ -1,4 +1,5 @@
 import { authenticateApiKey } from "@/lib/apiKeyAuth";
+import { safeV1Error } from "@/lib/apiError";
 import { apiError, apiSuccess } from "@/lib/apiResponse";
 import {
   createAndSavePaperService,
@@ -16,9 +17,7 @@ export async function GET(request: Request) {
     const papers = await listPapersService();
     return apiSuccess({ papers }, 200);
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to list papers.";
-    return apiError(message, 500);
+    return safeV1Error(err, 500, "v1/papers GET");
   }
 }
 
@@ -47,8 +46,6 @@ export async function POST(request: Request) {
     if (err instanceof ValidationError) {
       return apiError(err.message, 400);
     }
-    const message =
-      err instanceof Error ? err.message : "Failed to generate paper.";
-    return apiError(message, 500);
+    return safeV1Error(err, 500, "v1/papers POST");
   }
 }

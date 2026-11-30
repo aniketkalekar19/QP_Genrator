@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { safeNextError } from "@/lib/apiError";
 import { getPaperByIdService } from "@/lib/paperService";
 
 export async function GET(
@@ -13,8 +14,6 @@ export async function GET(
     }
     return NextResponse.json({ paper });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to load paper.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return safeNextError(err, 500, "papers/[id] GET");
   }
 }

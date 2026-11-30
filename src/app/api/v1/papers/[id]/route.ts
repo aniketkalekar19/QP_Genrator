@@ -1,4 +1,5 @@
 import { authenticateApiKey } from "@/lib/apiKeyAuth";
+import { safeV1Error } from "@/lib/apiError";
 import { apiError, apiSuccess } from "@/lib/apiResponse";
 import {
   deletePaperByIdService,
@@ -20,9 +21,7 @@ export async function GET(
     }
     return apiSuccess({ paper }, 200);
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to load paper.";
-    return apiError(message, 500);
+    return safeV1Error(err, 500, "v1/papers/[id] GET");
   }
 }
 
@@ -41,8 +40,6 @@ export async function DELETE(
     }
     return apiSuccess({ deleted: true, id }, 200);
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to delete paper.";
-    return apiError(message, 500);
+    return safeV1Error(err, 500, "v1/papers/[id] DELETE");
   }
 }

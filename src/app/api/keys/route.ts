@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
+import { requireAdminPasscode } from "@/lib/adminAuth";
+import { safeNextError } from "@/lib/apiError";
 import { createRawApiKey } from "@/lib/apiKeyAuth";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const denied = requireAdminPasscode(request);
+  if (denied) return denied;
+
   try {
     const supabase = getSupabaseServerClient();
     const { data, error } = await supabase
@@ -11,21 +16,19 @@ export async function GET() {
       .order("created_at", { ascending: false });
 
     if (error) {
-      return NextResponse.json(
-        { error: `Failed to load API keys: ${error.message}` },
-        { status: 500 }
-      );
+      return safeNextError(error, 500, "keys GET");
     }
 
     return NextResponse.json({ keys: data ?? [] });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to load API keys.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return safeNextError(err, 500, "keys GET");
   }
 }
 
 export async function POST(request: Request) {
+  const denied = requireAdminPasscode(request);
+  if (denied) return denied;
+
   try {
     const body = await request.json();
     const name = typeof body?.name === "string" ? body.name.trim() : "";
@@ -52,16 +55,11 @@ export async function POST(request: Request) {
       .single();
 
     if (error) {
-      return NextResponse.json(
-        { error: `Failed to create API key: ${error.message}` },
-        { status: 500 }
-      );
+      return safeNextError(error, 500, "keys POST");
     }
 
     return NextResponse.json({ rawKey, key: data }, { status: 201 });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to create API key.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return safeNextError(err, 500, "keys POST");
   }
 }

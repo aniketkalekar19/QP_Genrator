@@ -21,21 +21,26 @@ export default function ApiKeysPage() {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function loadKeys() {
-    try {
-      const res = await fetch("/api/keys");
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || "Failed to load keys.");
-      setKeys(data.keys ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load keys.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
   useEffect(() => {
+    let ignore = false;
+    async function loadKeys() {
+      try {
+        const res = await fetch("/api/keys");
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error || "Failed to load keys.");
+        if (!ignore) setKeys(data.keys ?? []);
+      } catch (err) {
+        if (!ignore) {
+          setError(err instanceof Error ? err.message : "Failed to load keys.");
+        }
+      } finally {
+        if (!ignore) setLoading(false);
+      }
+    }
     loadKeys();
+    return () => {
+      ignore = true;
+    };
   }, []);
 
   async function handleCreate(e: React.FormEvent) {

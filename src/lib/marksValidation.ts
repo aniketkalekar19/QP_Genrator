@@ -1,5 +1,7 @@
 export const AVAILABLE_MARKS = [1, 2, 3, 4, 5, 7, 10] as const;
 export const TOTAL_MARKS_PRESETS = [20, 30, 50, 80, 100] as const;
+export const MAX_COUNT_PER_MARK = 50;
+export const MAX_TOTAL_QUESTIONS = 60;
 
 export interface MarksEntry {
   marks: number;
@@ -36,15 +38,39 @@ export function validateDistribution(
     return { valid: false, errors: ["Distribution must be an array."] };
   }
 
+  const seenMarks = new Set<number>();
   let totalQuestions = 0;
   for (const item of distribution) {
+    if (!Number.isInteger(item.marks) || item.marks <= 0) {
+      errors.push(`Marks value (${item.marks}) must be a positive integer.`);
+    } else if (!(AVAILABLE_MARKS as readonly number[]).includes(item.marks)) {
+      errors.push(
+        `Marks value ${item.marks} is not allowed. Allowed values: ${AVAILABLE_MARKS.join(", ")}.`
+      );
+    }
+
+    if (seenMarks.has(item.marks)) {
+      errors.push(`Duplicate marks entry for ${item.marks}-mark questions.`);
+    } else {
+      seenMarks.add(item.marks);
+    }
+
     if (!Number.isInteger(item.count) || item.count < 0) {
       errors.push(`Question count for ${item.marks}-mark questions must be a non-negative integer.`);
+    } else if (item.count > MAX_COUNT_PER_MARK) {
+      errors.push(
+        `Question count for ${item.marks}-mark questions cannot exceed ${MAX_COUNT_PER_MARK}.`
+      );
     }
+
     if (item.count > 0 && item.marks > totalMarks) {
       errors.push(`${item.marks}-mark questions exceed total marks (${totalMarks}).`);
     }
     totalQuestions += item.count > 0 ? item.count : 0;
+  }
+
+  if (totalQuestions > MAX_TOTAL_QUESTIONS) {
+    errors.push(`Total questions (${totalQuestions}) cannot exceed ${MAX_TOTAL_QUESTIONS}.`);
   }
 
   if (totalQuestions === 0) {

@@ -1,7 +1,13 @@
 import crypto from "crypto";
 import { authenticateApiKey } from "@/lib/apiKeyAuth";
+import { safeV1Error } from "@/lib/apiError";
 import { apiError, apiSuccess } from "@/lib/apiResponse";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  assertSafeWebhookUrl,
+  UNSAFE_WEBHOOK_URL_MESSAGE,
+  UnsafeWebhookUrlError,
+} from "@/lib/urlSafety";
 import { VALID_WEBHOOK_EVENTS, type WebhookEvent } from "@/lib/webhooks";
 
 export async function GET(request: Request) {
@@ -17,14 +23,12 @@ export async function GET(request: Request) {
       .order("created_at", { ascending: false });
 
     if (error) {
-      return apiError(`Failed to load webhooks: ${error.message}`, 500);
+      return safeV1Error(error, 500, "v1/webhooks GET");
     }
 
     return apiSuccess({ webhooks: data ?? [] }, 200);
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to load webhooks.";
-    return apiError(message, 500);
+    return safeV1Error(err, 500, "v1/webhooks GET");
   }
 }
 
@@ -42,9 +46,12 @@ export async function POST(request: Request) {
     const url = typeof payload.url === "string" ? payload.url.trim() : "";
 
     try {
-      new URL(url);
-    } catch {
-      return apiError("Field 'url' must be a valid HTTP/HTTPS URL.", 400);
+      await assertSafeWebhookUrl(url);
+    } catch (err) {
+      if (err instanceof UnsafeWebhookUrlError) {
+        return apiError(UNSAFE_WEBHOOK_URL_MESSAGE, 400);
+      }
+      return apiError(UNSAFE_WEBHOOK_URL_MESSAGE, 400);
     }
 
     const events = Array.isArray(payload.events)
@@ -76,17 +83,18 @@ export async function POST(request: Request) {
       .single();
 
     if (error || !data) {
-      return apiError(
-        `Failed to register webhook: ${error?.message ?? "Unknown error"}`,
-        500
-      );
+      return safeV1Error(error ?? new Error("Insert returned no data"), 500, "v1/webhooks POST");
     }
 
-    return apiSuccess({ webhook: data }, 201);
+    return apiSuccess(
+      {
+        webhook: data,
+        note: "Save this secret now, it won't be shown again",
+      },
+      201
+    );
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to register webhook.";
-    return apiError(message, 500);
+    return safeV1Error(err, 500, "v1/webhooks POST");
   }
 }
 
@@ -124,8 +132,6 @@ export async function DELETE(request: Request) {
 
     return apiSuccess({ deleted: true, id }, 200);
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to delete webhook.";
-    return apiError(message, 500);
+    return safeV1Error(err, 500, "v1/webhooks DELETE");
   }
 }

@@ -1,9 +1,18 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
+import { requireAdminPasscode } from "@/lib/adminAuth";
+import { safeNextError } from "@/lib/apiError";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  assertSafeWebhookUrl,
+  UNSAFE_WEBHOOK_URL_MESSAGE,
+} from "@/lib/urlSafety";
 import { VALID_WEBHOOK_EVENTS, type WebhookEvent } from "@/lib/webhooks";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const denied = requireAdminPasscode(request);
+  if (denied) return denied;
+
   try {
     const supabase = getSupabaseServerClient();
     const [{ data: webhooks, error: whErr }, { data: logs, error: logErr }] =
@@ -20,10 +29,10 @@ export async function GET() {
       ]);
 
     if (whErr) {
-      return NextResponse.json({ error: whErr.message }, { status: 500 });
+      return safeNextError(whErr, 500, "webhooks GET");
     }
     if (logErr) {
-      return NextResponse.json({ error: logErr.message }, { status: 500 });
+      return safeNextError(logErr, 500, "webhooks GET logs");
     }
 
     return NextResponse.json({
@@ -31,22 +40,23 @@ export async function GET() {
       logs: logs ?? [],
     });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to load webhooks.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return safeNextError(err, 500, "webhooks GET");
   }
 }
 
 export async function POST(request: Request) {
+  const denied = requireAdminPasscode(request);
+  if (denied) return denied;
+
   try {
     const body = await request.json().catch(() => null);
     const url = typeof body?.url === "string" ? body.url.trim() : "";
 
     try {
-      new URL(url);
+      await assertSafeWebhookUrl(url);
     } catch {
       return NextResponse.json(
-        { error: "Please enter a valid HTTP/HTTPS URL." },
+        { error: UNSAFE_WEBHOOK_URL_MESSAGE },
         { status: 400 }
       );
     }
@@ -79,21 +89,25 @@ export async function POST(request: Request) {
       .single();
 
     if (error || !data) {
-      return NextResponse.json(
-        { error: error?.message ?? "Failed to create webhook." },
-        { status: 500 }
-      );
+      return safeNextError(error ?? new Error("Insert returned no data"), 500, "webhooks POST");
     }
 
-    return NextResponse.json({ webhook: data }, { status: 201 });
+    return NextResponse.json(
+      {
+        webhook: data,
+        note: "Save this secret now, it won't be shown again",
+      },
+      { status: 201 }
+    );
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to create webhook.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return safeNextError(err, 500, "webhooks POST");
   }
 }
 
 export async function DELETE(request: Request) {
+  const denied = requireAdminPasscode(request);
+  if (denied) return denied;
+
   try {
     const id = new URL(request.url).searchParams.get("id")?.trim();
     if (!id) {
@@ -107,13 +121,11 @@ export async function DELETE(request: Request) {
     const { error } = await supabase.from("pg_webhooks").delete().eq("id", id);
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return safeNextError(error, 500, "webhooks DELETE");
     }
 
     return NextResponse.json({ deleted: true });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to delete webhook.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return safeNextError(err, 500, "webhooks DELETE");
   }
 }

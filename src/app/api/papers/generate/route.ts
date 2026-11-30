@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { safeNextError } from "@/lib/apiError";
 import {
   createAndSavePaperService,
   validateNotes,
@@ -44,8 +45,14 @@ export async function POST(request: Request) {
     if (err instanceof ValidationError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
-    const message =
-      err instanceof Error ? err.message : "Failed to generate question paper.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    if (
+      err instanceof Error &&
+      /too many requests|too many tokens|notes are too long|marks distribution/i.test(
+        err.message
+      )
+    ) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
+    return safeNextError(err, 500, "papers/generate POST");
   }
 }

@@ -64,56 +64,63 @@ export interface AnalyzeAndGenerateResult {
 
 // ── Notes condensing ──────────────────────────────────────────────────────────
 
+function condenseSingleBlock(trimmed: string, maxChars: number): string {
+  const lines = trimmed.split(/\r?\n/);
+
+  const scored = lines.map((line) => {
+    const l = line.trim();
+    if (!l) return { line, score: 0 };
+
+    let score = 1;
+    if (/^#{1,4}\s/.test(l) || (/^[A-Z][A-Z\s:]{5,40}$/.test(l))) score += 10;
+    if (/^[-*•→]\s/.test(l) || /^\d+[.)]\s/.test(l)) score += 6;
+    if (/^[^:=]{2,30}[:=]\s/.test(l)) score += 8;
+    if (/[∫Σπλφθ=]/.test(l) || /[A-Z][a-z]+\d/.test(l)) score += 7;
+    if (l.length > 60) score += 2;
+    return { line: l, score };
+  });
+
+  const sorted = [...scored].sort((a, b) => b.score - a.score);
+  const kept = new Set<string>();
+  let total = 0;
+  for (const { line, score } of sorted) {
+    if (score === 0) continue;
+    if (total + line.length + 1 > maxChars) continue;
+    kept.add(line);
+    total += line.length + 1;
+  }
+
+  return lines
+    .map((l) => l.trim())
+    .filter((l) => l && kept.has(l))
+    .join("\n")
+    .slice(0, maxChars);
+}
+
 /**
  * Returns `{ text, condensed }` where condensed=true means the notes were shortened.
- * Strategy: prefer lines that look like headings, definitions, bullets, or formulas;
- * fall back to any non-blank line if the structured content is still too short.
+ * If notes contain multiple `=== filename ===` sections, allocates budget fairly across files.
  */
 function condenseNotes(notes: string): { text: string; condensed: boolean } {
   const trimmed = notes.trim();
   if (!trimmed) throw new Error("Notes cannot be empty.");
   if (trimmed.length <= MAX_NOTES_CHARS) return { text: trimmed, condensed: false };
 
-  const lines = trimmed.split(/\r?\n/);
+  const sectionRegex = /(?=== [^\n]+ ===)/g;
+  const parts = trimmed.split(sectionRegex).filter((p) => p.trim().length > 0);
 
-  // Score each line for information density
-  const scored = lines.map((line) => {
-    const l = line.trim();
-    if (!l) return { line, score: 0 };
-
-    let score = 1;
-    // Headings (markdown # or ALL CAPS short lines)
-    if (/^#{1,4}\s/.test(l) || (/^[A-Z][A-Z\s:]{5,40}$/.test(l))) score += 10;
-    // Bullet points / numbered lists
-    if (/^[-*•→]\s/.test(l) || /^\d+[.)]\s/.test(l)) score += 6;
-    // Definition-like ("X: ...", "X = ...")
-    if (/^[^:=]{2,30}[:=]\s/.test(l)) score += 8;
-    // Formulas (contains =, ∫, Σ, Greek letters, or camelCase with digits)
-    if (/[∫Σπλφθ=]/.test(l) || /[A-Z][a-z]+\d/.test(l)) score += 7;
-    // Long prose lines get a small boost over very short fragments
-    if (l.length > 60) score += 2;
-    return { line: l, score };
-  });
-
-  // Sort by score descending, greedily pick lines until we hit the char limit
-  const sorted = [...scored].sort((a, b) => b.score - a.score);
-  const kept = new Set<string>();
-  let total = 0;
-  for (const { line, score } of sorted) {
-    if (score === 0) continue;
-    if (total + line.length + 1 > MAX_NOTES_CHARS) continue;
-    kept.add(line);
-    total += line.length + 1;
+  if (parts.length > 1) {
+    const perFileBudget = Math.max(400, Math.floor(MAX_NOTES_CHARS / parts.length));
+    const condensedParts = parts.map((part) =>
+      part.length <= perFileBudget ? part.trim() : condenseSingleBlock(part.trim(), perFileBudget)
+    );
+    return {
+      text: condensedParts.join("\n\n").slice(0, MAX_NOTES_CHARS),
+      condensed: true,
+    };
   }
 
-  // Re-emit in original order
-  const condensed = lines
-    .map((l) => l.trim())
-    .filter((l) => l && kept.has(l))
-    .join("\n")
-    .slice(0, MAX_NOTES_CHARS);
-
-  return { text: condensed, condensed: true };
+  return { text: condenseSingleBlock(trimmed, MAX_NOTES_CHARS), condensed: true };
 }
 
 // ── LLM call with retry ───────────────────────────────────────────────────────
@@ -294,6 +301,12 @@ function verifyPaperDistribution(
   let sum = 0;
   for (const sec of sections) {
     for (const q of sec.questions) {
+      if (!expected.has(q.marks)) {
+        return {
+          ok: false,
+          reason: `Unexpected ${q.marks}-mark question that was not requested.`,
+        };
+      }
       actual.set(q.marks, (actual.get(q.marks) ?? 0) + 1);
       sum += q.marks;
     }
@@ -351,6 +364,7 @@ export async function analyzeAndGenerate(
     "• Include 'options' (exactly 4 choices) ONLY for 'mcq' type questions. Omit 'options' for 'short' and 'long' questions.",
     `• ${distInstruction}`,
     `• ${sectionInstruction}`,
+    "• Preserve formulas and equations exactly. Write math in LaTeX using $...$. Include formula-based and numerical questions where the notes contain formulas.",
     config.totalMarks > 50
       ? "• Keep answers very brief (1-2 lines) for the answer key to stay compact."
       : "• Keep answers concise. For MCQ, 'answer' is the correct option text.",

@@ -1,10 +1,15 @@
 import { NextResponse } from "next/server";
+import { requireAdminPasscode } from "@/lib/adminAuth";
+import { safeNextError } from "@/lib/apiError";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 
 export async function PATCH(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const denied = requireAdminPasscode(request);
+  if (denied) return denied;
+
   try {
     const { id } = await context.params;
     const supabase = getSupabaseServerClient();
@@ -25,8 +30,6 @@ export async function PATCH(
 
     return NextResponse.json({ key: data });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to revoke API key.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return safeNextError(err, 500, "keys PATCH");
   }
 }

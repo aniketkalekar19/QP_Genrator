@@ -1,6 +1,7 @@
 import { jsPDF } from "jspdf";
 import type { PaperData } from "@/components/PaperPreview";
 import { formatDistributionSummary } from "@/lib/marksValidation";
+import { latexToReadableText } from "@/lib/latexToText";
 
 interface PdfOptions {
   includeAnswerKey?: boolean;
@@ -82,7 +83,10 @@ export function buildPaperPdfDocument(paper: PaperData, options: PdfOptions = {}
       const questionWidth = contentWidth - 26;
       doc.setFont("helvetica", "normal");
       doc.setFontSize(10.5);
-      const qLines = doc.splitTextToSize(`${idx + 1}. ${q.text}`, questionWidth);
+      const qLines = doc.splitTextToSize(
+        `${idx + 1}. ${latexToReadableText(q.text)}`,
+        questionWidth
+      );
 
       const optionsHeight =
         q.type === "mcq" && q.options ? q.options.length * 5.5 + 2 : 0;
@@ -101,7 +105,7 @@ export function buildPaperPdfDocument(paper: PaperData, options: PdfOptions = {}
       if (q.type === "mcq" && q.options && q.options.length > 0) {
         doc.setFontSize(10);
         q.options.forEach((opt, oIdx) => {
-          const optText = `${String.fromCharCode(65 + oIdx)}. ${opt}`;
+          const optText = `${String.fromCharCode(65 + oIdx)}. ${latexToReadableText(opt)}`;
           const optLines = doc.splitTextToSize(optText, contentWidth - 10);
           ensureSpace(optLines.length * 5);
           doc.text(optLines, margin + 6, y);
@@ -140,7 +144,7 @@ export function buildPaperPdfDocument(paper: PaperData, options: PdfOptions = {}
         doc.setFont("helvetica", "normal");
         doc.setFontSize(10);
         const ansLines = doc.splitTextToSize(
-          `${idx + 1}. ${q.answer || "—"}`,
+          `${idx + 1}. ${latexToReadableText(q.answer || "—")}`,
           contentWidth
         );
         ensureSpace(ansLines.length * 5 + 3);

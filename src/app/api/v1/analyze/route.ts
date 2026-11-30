@@ -1,4 +1,5 @@
 import { authenticateApiKey } from "@/lib/apiKeyAuth";
+import { safeV1Error } from "@/lib/apiError";
 import { apiError, apiSuccess } from "@/lib/apiResponse";
 import {
   analyzeNotesService,
@@ -23,8 +24,6 @@ export async function POST(request: Request) {
     if (err instanceof ValidationError) {
       return apiError(err.message, 400);
     }
-    const message =
-      err instanceof Error ? err.message : "Failed to analyze notes.";
-    return apiError(message, 500);
+    return safeV1Error(err, 500, "v1/analyze POST");
   }
 }

@@ -1,5 +1,6 @@
 import { authenticateApiKey } from "@/lib/apiKeyAuth";
-import { apiError, apiSuccess } from "@/lib/apiResponse";
+import { safeV1Error } from "@/lib/apiError";
+import { apiSuccess } from "@/lib/apiResponse";
 import { sendTestWebhook } from "@/lib/webhooks";
 
 export async function POST(request: Request) {
@@ -16,8 +17,6 @@ export async function POST(request: Request) {
     const result = await sendTestWebhook(webhookId);
     return apiSuccess(result, 200);
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to send test webhook.";
-    return apiError(message, 500);
+    return safeV1Error(err, 500, "v1/webhooks/test POST");
   }
 }
