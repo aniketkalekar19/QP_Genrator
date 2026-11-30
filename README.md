@@ -1,72 +1,66 @@
-<<<<<<< HEAD
 # PaperGen
 
-A minimal, clean **Student Question Paper Generator** built with Next.js (App Router, TypeScript), Tailwind CSS, Supabase, Groq, and jsPDF.
+PaperGen turns study notes into structured question papers using an OpenAI-compatible LLM provider, Supabase, and jsPDF.
+
+## Requirements
+
+- Node.js 20.9 or newer
+- npm
+- A Supabase project
+- An API key and model name for an OpenAI-compatible provider (Groq by default)
+
+## Local setup
+
+1. Install dependencies with `npm ci` (or `npm install`).
+2. Copy `.env.example` to `.env.local` and fill in the required values below.
+3. Run `supabase/pg_tables.sql` in the Supabase SQL editor.
+4. Run `npm run dev` and open `http://localhost:3000`.
+
+## Environment variables
+
+Required for the application:
+
+- `NEXT_PUBLIC_SUPABASE_URL`
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- `SUPABASE_SERVICE_ROLE_KEY` (server only; never prefix this with `NEXT_PUBLIC_`)
+- `LLM_API_KEY` or `GROQ_API_KEY`
+- `LLM_MODEL` or `GROQ_MODEL`
+- `ADMIN_PASSCODE` for the API key and webhook administration endpoints
+
+Optional:
+
+- `LLM_BASE_URL` (defaults to Groq's OpenAI-compatible API)
+- `LLM_VISION_MODEL` (used for image and scanned-PDF OCR; can be auto-discovered)
+
+Set the same variables in Vercel under **Project Settings → Environment Variables** for each environment you deploy. Keep all service role and provider keys server-only. Redeploy after changing environment variables.
+
+## Checks
+
+```sh
+npm run lint
+npx tsc --noEmit
+npm test
+npm run build
+```
 
 ## Features
 
-- **Notes Analysis & Paper Generation**: Paste study notes or upload `.txt`/`.pdf` files to extract key topics and generate structured exam papers (MCQ, Short Answer, Long Answer).
-- **Printable & PDF Export**: Clean printable layout with an optional **Show Answers** toggle, plus A4 PDF export via `jsPDF` (with an optional Answer Key page).
-- **History**: Browse and reopen previously generated question papers stored in Supabase (`pg_papers`).
-- **API Keys & Rate Limiting**: Generate/revoke `pgk_live_...` keys at `/keys` (SHA-256 hashed, 30 requests/min per key).
-- **Versioned REST API (`/api/v1/*`)**: Full OpenAPI 3.0 spec at `/api/v1/openapi.json` and interactive docs at `/docs`.
-- **Webhooks**: Subscribe to `paper.generated` and `paper.deleted` events with HMAC-SHA256 `x-papergen-signature` verification, 3x retries, and delivery logs at `/webhooks`.
+- Generate question papers from pasted notes or supported uploaded files.
+- View papers in history and export formatted PDFs.
+- Manage API keys and webhooks through the developer pages.
+- Use the versioned REST API documented at `/docs`; its OpenAPI document is at `/api/v1/openapi.json`.
 
-## Setup
+## API usage
 
-1. **Install dependencies**:
-   ```bash
-   npm install
-   ```
+All `/api/v1/*` endpoints require an `x-api-key` header. For example:
 
-2. **Configure environment variables**:
-   Copy `.env.example` to `.env.local` and fill in your values:
-   ```env
-   NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-   NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
-   SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
-   GROQ_API_KEY=your-groq-api-key
-   GROQ_MODEL=llama-3.3-70b-versatile
-   ```
-
-3. **Create database tables**:
-   Run `supabase/pg_tables.sql` in your Supabase SQL Editor.
-
-4. **Run the development server**:
-   ```bash
-   npm run dev
-   ```
-   Open [http://localhost:3000](http://localhost:3000).
-
-## API Usage
-
-All `/api/v1/*` endpoints require the `x-api-key` header:
-
-```bash
+```sh
 curl -X POST http://localhost:3000/api/v1/papers \
-  -H "Content-Type: application/json" \
-  -H "x-api-key: pgk_live_your_key" \
-  -d '{
-    "notes": "Photosynthesis converts light energy into chemical energy...",
-    "config": {
-      "totalMarks": 30,
-      "difficulty": "medium",
-      "mcqCount": 5,
-      "shortCount": 3,
-      "longCount": 1
-    }
-  }'
+  -H 'Content-Type: application/json' \
+  -H 'x-api-key: pgk_live_your_key' \
+  -d '{"notes":"Photosynthesis converts light energy into chemical energy.","config":{"totalMarks":30,"difficulty":"medium","distribution":[{"marks":3,"count":5},{"marks":5,"count":3}]}}'
 ```
 
-See `/docs` in the running app for full endpoint, error, and webhook signature documentation.
+## Deploying to Vercel
 
-## Deployment
-
-Deploy to **Vercel** or any Node.js host:
-1. Push your repository to GitHub (`.env.local` is gitignored).
-2. Add all 5 environment variables from `.env.example` in your hosting provider's dashboard.
-3. Run `npm run build` and `npm start`.
-=======
-# QP_Genrator
-THis is a  repo where you guess can generate question papers by submitting your notes . 
->>>>>>> ffeb9862e5c127a5ba87551cff45e362faaa97dc
+Import the GitHub repository into Vercel, use the detected Next.js framework settings, add the required environment variables, and deploy. Vercel will use `npm run build`. The repository includes `package-lock.json` for reproducible installs.

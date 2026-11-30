@@ -101,7 +101,12 @@ export default function WebhooksPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || "Failed to send test.");
-      await loadData();
+      const refresh = await fetch("/api/webhooks");
+      const refreshedData = await refresh.json();
+      if (refresh.ok) {
+        setWebhooks(refreshedData.webhooks ?? []);
+        setLogs(refreshedData.logs ?? []);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to send test.");
     }
